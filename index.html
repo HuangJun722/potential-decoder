@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <title>潜能解码师</title>
-<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@300;400;600&family=Noto+Sans+SC:wght@300;400;500&display=swap" rel="stylesheet">
+<link href="https://fonts.loli.net/css2?family=Noto+Serif+SC:wght@300;400;600&family=Noto+Sans+SC:wght@300;400;500&display=swap" rel="stylesheet">
 <style>
   :root {
     --ink: #1a1208;
@@ -752,11 +752,12 @@
   <div style="background:var(--paper); width:100%; max-width:360px; padding:28px; border:1px solid var(--border);">
     <div style="font-family:'Noto Serif SC',serif; font-size:16px; color:var(--ink); margin-bottom:8px; letter-spacing:1px;">设置 Claude API Key</div>
     <div style="font-size:12px; color:var(--mist); line-height:1.8; margin-bottom:20px;">
-      设置后报告内容由真实AI生成，每次解码约消耗 0.1-0.3 元。<br>
-      Key 仅保存在你的浏览器本地，不会上传。<br>
-      <a href="https://console.anthropic.com" target="_blank" style="color:var(--gold);">点此申请 API Key →</a>
+      当前使用：<strong style="color:var(--accent);">硅基流动（国内直连）</strong><br>
+      注册即送免费额度，无需翻墙，每次解码约 ¥0.05-0.1 元。<br>
+      <a href="https://siliconflow.cn" target="_blank" style="color:var(--gold);">点此注册并获取 API Key →</a><br>
+      <span style="font-size:11px; color:var(--border);">Key 仅保存在你的浏览器本地，不会上传。</span>
     </div>
-    <input id="api-key-input" type="password" placeholder="sk-ant-..." 
+    <input id="api-key-input" type="password" placeholder="sk-..." 
       style="width:100%; border:1px solid var(--border); background:var(--surface); padding:12px; font-size:14px; font-family:'Noto Sans SC',sans-serif; color:var(--ink); outline:none; margin-bottom:12px;"
       autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false">
     <div style="display:flex; gap:10px;">
@@ -861,7 +862,34 @@ const questions = [
   }
 ];
 
-// ==================== 状态 ====================
+// ==================== API 配置 ====================
+// 国内用户推荐使用硅基流动或其他国内中转，无需翻墙
+const API_CONFIG = {
+  // 方案A：硅基流动（国内直连，推荐）
+  // 注册地址：https://siliconflow.cn  注册即送免费额度
+  // 模型选择：Qwen/Qwen2.5-72B-Instruct 或 deepseek-ai/DeepSeek-V3
+  siliconflow: {
+    endpoint: 'https://api.siliconflow.cn/v1/chat/completions',
+    model: 'Qwen/Qwen2.5-72B-Instruct',
+    format: 'openai'
+  },
+  // 方案B：Cloudflare Worker中转（自建，见部署指南）
+  // endpoint填你的Worker地址，如：https://your-worker.workers.dev
+  proxy: {
+    endpoint: '',
+    model: 'claude-sonnet-4-6',
+    format: 'anthropic'
+  },
+  // 方案C：直连Anthropic（需翻墙）
+  anthropic: {
+    endpoint: 'https://api.anthropic.com/v1/messages',
+    model: 'claude-sonnet-4-6',
+    format: 'anthropic'
+  }
+};
+
+// 当前使用的方案（改这一行切换：'siliconflow' | 'proxy' | 'anthropic'）
+const CURRENT_PROVIDER = 'siliconflow';
 let currentQ = 0;
 let answers = [];
 let selectedOption = null;
@@ -965,7 +993,7 @@ function showAnalysis() {
 
 // ==================== 生成结果（真实AI版） ====================
 async function generateResult() {
-  const apiKey = localStorage.getItem('claude_api_key') || '';
+  const apiKey = localStorage.getItem('ai_api_key') || '';
 
   // 没有API Key时，fallback到模拟版
   if (!apiKey) {
@@ -976,6 +1004,8 @@ async function generateResult() {
     }, 2800);
     return;
   }
+
+  const provider = API_CONFIG[CURRENT_PROVIDER];
 
   // 构建发给AI的提示词
   const questions_labels = [
@@ -1046,20 +1076,43 @@ ${answersText}
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), 30000);
 
-    const response = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      signal: controller.signal,
-      headers: {
+    // 根据provider构建不同格式的请求
+    let requestBody, headers;
+
+    if (provider.format === 'openai') {
+      // OpenAI兼容格式（硅基流动等国内服务）
+      headers = {
+        'Content-Type': 'application/json',
+        'Authorization': 'Bearer ' + apiKey
+      };
+      requestBody = JSON.stringify({
+        model: provider.model,
+        max_tokens: 2000,
+        messages: [
+          { role: 'system', content: '你是一位深度天赋解码师，请严格按照用户要求的JSON格式输出，不要输出任何其他内容。' },
+          { role: 'user', content: prompt }
+        ]
+      });
+    } else {
+      // Anthropic原生格式
+      headers = {
         'Content-Type': 'application/json',
         'x-api-key': apiKey,
         'anthropic-version': '2023-06-01',
         'anthropic-dangerous-direct-browser-access': 'true'
-      },
-      body: JSON.stringify({
-        model: 'claude-sonnet-4-6',
+      };
+      requestBody = JSON.stringify({
+        model: provider.model,
         max_tokens: 2000,
         messages: [{ role: 'user', content: prompt }]
-      })
+      });
+    }
+
+    const response = await fetch(provider.endpoint, {
+      method: 'POST',
+      signal: controller.signal,
+      headers,
+      body: requestBody
     });
 
     clearTimeout(timeoutId);
@@ -1069,7 +1122,14 @@ ${answersText}
     }
 
     const data = await response.json();
-    const text = data.content[0].text;
+
+    // 兼容两种格式的响应解析
+    let text;
+    if (provider.format === 'openai') {
+      text = data.choices[0].message.content;
+    } else {
+      text = data.content[0].text;
+    }
 
     // 解析JSON
     const clean = text.replace(/```json|```/g, '').trim();
@@ -1272,7 +1332,7 @@ function restartTest() {
 function showApiSetting() {
   const modal = document.getElementById('api-modal');
   modal.style.display = 'flex';
-  const saved = localStorage.getItem('claude_api_key') || '';
+  const saved = localStorage.getItem('ai_api_key') || '';
   document.getElementById('api-key-input').value = saved;
   const status = document.getElementById('api-status');
   status.textContent = saved ? '✅ 已设置 API Key，将使用智能报告' : '';
@@ -1285,18 +1345,18 @@ function closeApiModal() {
 function saveApiKey() {
   const key = document.getElementById('api-key-input').value.trim();
   const status = document.getElementById('api-status');
-  if (key && key.startsWith('sk-ant-')) {
-    localStorage.setItem('claude_api_key', key);
+  if (key && key.length > 10) {
+    localStorage.setItem('ai_api_key', key);
     status.textContent = '✅ 已保存，下次测试将使用智能报告';
     status.style.color = 'var(--gold)';
     setTimeout(closeApiModal, 1200);
   } else if (key === '') {
-    localStorage.removeItem('claude_api_key');
+    localStorage.removeItem('ai_api_key');
     status.textContent = '已清除 API Key';
     status.style.color = 'var(--mist)';
     setTimeout(closeApiModal, 1000);
   } else {
-    status.textContent = '❌ 格式不对，Key 应以 sk-ant- 开头';
+    status.textContent = '❌ Key 格式不对，请重新复制';
     status.style.color = '#c0392b';
   }
 }
